@@ -1,0 +1,4 @@
+.env
+mychroma/
+__pycache__/
+chat_history.json
