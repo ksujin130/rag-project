@@ -10,11 +10,14 @@ from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunct
 # 1. 기본 설정
 # ==========================================
 
+# 현재 파이썬 파일이 위치한 프로젝트 폴더
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 # JSONL 파일이 저장된 폴더
-INFORMATION_DIR = "information"
+INFORMATION_DIR = os.path.join(BASE_DIR, "information")
 
 # ChromaDB 데이터 저장 폴더
-CHROMA_DIR = "mychroma"
+CHROMA_DIR = os.path.join(BASE_DIR, "mychroma")
 
 # ChromaDB 컬렉션 이름
 COLLECTION_NAME = "personal_information"
@@ -40,14 +43,12 @@ def parse_json_objects(text):
 
     while position < len(text):
 
-        # 공백과 줄바꿈 건너뛰기
         while position < len(text) and text[position].isspace():
             position += 1
 
         if position >= len(text):
             break
 
-        # JSON 객체 읽기
         data, end_position = decoder.raw_decode(
             text,
             position
@@ -71,6 +72,11 @@ def parse_json_objects(text):
 def load_jsonl_files():
 
     documents = []
+
+    if not os.path.isdir(INFORMATION_DIR):
+        raise FileNotFoundError(
+            f"information 폴더가 없습니다: {INFORMATION_DIR}"
+        )
 
     for filename in os.listdir(INFORMATION_DIR):
 
@@ -100,22 +106,18 @@ def load_jsonl_files():
 
             for data in data_list:
 
-                # 객체 형식 확인
                 if not isinstance(data, dict):
-                    print("잘못된 데이터 형식:", filename)
                     continue
 
-                # 필수 항목 확인
                 if "id" not in data or "page_content" not in data:
-                    print("필수 항목 누락:", filename)
                     continue
 
-                # 메타데이터 확인
                 metadata = data.get("metadata", {})
 
                 if not isinstance(metadata, dict):
-                    print("메타데이터 형식 오류:", data["id"])
                     continue
+
+                metadata = metadata.copy()
 
                 metadata.setdefault("source_file", filename)
 
@@ -149,7 +151,6 @@ def split_documents(documents):
 
         text = document["page_content"]
 
-        # 문서가 비어 있으면 건너뛰기
         if not text.strip():
             continue
 
@@ -160,13 +161,11 @@ def split_documents(documents):
 
             end = start + CHUNK_SIZE
 
-            # 문서 끝을 초과하지 않도록 조정
             if end >= len(text):
                 end = len(text)
 
             else:
-                # 가능하면 단어 중간에서 자르지 않도록
-                # 마지막 공백 위치를 확인
+
                 space_position = text.rfind(
                     " ",
                     start,
@@ -180,10 +179,8 @@ def split_documents(documents):
 
             if chunk_text:
 
-                # 기존 메타데이터 복사
                 metadata = document["metadata"].copy()
 
-                # 청크 정보 추가
                 metadata["original_id"] = document["id"]
                 metadata["chunk_index"] = chunk_index
 
@@ -199,10 +196,8 @@ def split_documents(documents):
 
                 chunk_index += 1
 
-            # 다음 청크 시작 위치
             next_start = end - CHUNK_OVERLAP
 
-            # 무한 반복 방지
             if next_start <= start:
                 next_start = end
 
@@ -226,9 +221,7 @@ def create_embedding_function():
     print("\n임베딩 모델 불러오는 중...")
 
     embedding_function = SentenceTransformerEmbeddingFunction(
-
         model_name=MODEL_NAME
-
     )
 
     print("임베딩 모델 준비 완료!")
@@ -244,7 +237,7 @@ def save_to_chromadb(chunked_documents, embedding_function):
 
     print("\nChromaDB 연결 중...")
 
-    # 로컬에 데이터베이스 저장
+    # ChromaDB 연결
     client = chromadb.PersistentClient(
         path=CHROMA_DIR
     )
@@ -258,8 +251,7 @@ def save_to_chromadb(chunked_documents, embedding_function):
 
     )
 
-    # 이전에 저장된 데이터 삭제
-    # 같은 코드를 다시 실행해도 이전 청크가 남지 않도록 함
+    # 기존 데이터 삭제
     existing_data = collection.get()
 
     if existing_data["ids"]:
@@ -268,7 +260,7 @@ def save_to_chromadb(chunked_documents, embedding_function):
             ids=existing_data["ids"]
         )
 
-    # ChromaDB에 저장할 데이터 분리
+    # 데이터 분리
     ids = []
     texts = []
     metadatas = []
@@ -276,12 +268,10 @@ def save_to_chromadb(chunked_documents, embedding_function):
     for document in chunked_documents:
 
         ids.append(document["id"])
-
         texts.append(document["page_content"])
-
         metadatas.append(document["metadata"])
 
-    # 데이터 저장
+    # ChromaDB 저장
     if ids:
 
         collection.add(
@@ -296,38 +286,50 @@ def save_to_chromadb(chunked_documents, embedding_function):
 
     print("\n=============================")
     print("ChromaDB 저장 완료!")
+    print("컬렉션 이름:", COLLECTION_NAME)
     print("저장된 청크 개수:", collection.count())
     print("저장 위치:", CHROMA_DIR)
     print("=============================")
+
+    return collection
 
 
 # ==========================================
 # 7. 전체 실행
 # ==========================================
 
-if __name__ == "__main__":
+def build_database():
 
-    # 1단계: JSON 파일 읽기
+    # 1단계: JSONL 파일 읽기
     documents = load_jsonl_files()
 
     print("\n전체 원본 문서 개수:", len(documents))
 
     if not documents:
-        print("읽어온 문서가 없습니다.")
-        exit()
+        raise ValueError("읽어온 문서가 없습니다.")
 
     # 2단계: 문서 청킹
     chunked_documents = split_documents(documents)
 
     if not chunked_documents:
-        print("청킹된 문서가 없습니다.")
-        exit()
+        raise ValueError("청킹된 문서가 없습니다.")
 
     # 3단계: 임베딩 모델 준비
     embedding_function = create_embedding_function()
 
     # 4단계: ChromaDB 저장
-    save_to_chromadb(
+    collection = save_to_chromadb(
         chunked_documents,
         embedding_function
     )
+
+    return collection
+
+
+# ==========================================
+# 8. 직접 실행
+# ==========================================
+
+if __name__ == "__main__":
+
+    build_database()

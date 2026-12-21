@@ -1,4 +1,5 @@
 
+import os
 import chromadb
 from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 
@@ -7,10 +8,16 @@ from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunct
 # 1. 기본 설정
 # ==========================================
 
-CHROMA_DIR = "mychroma"
+# 현재 파일이 있는 프로젝트 폴더
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+# ChromaDB 저장 폴더
+CHROMA_DIR = os.path.join(BASE_DIR, "mychroma")
+
+# 컬렉션 이름
 COLLECTION_NAME = "personal_information"
 
+# 임베딩 모델
 MODEL_NAME = "jhgan/ko-sroberta-multitask"
 
 # 검색할 문서 개수
@@ -28,16 +35,24 @@ def connect_chromadb():
         model_name=MODEL_NAME
     )
 
-    # 기존 ChromaDB 연결
+    # ChromaDB 연결
     client = chromadb.PersistentClient(
         path=CHROMA_DIR
     )
 
     # 기존 컬렉션 가져오기
+    # 컬렉션이 없으면 오류를 발생시킵니다.
     collection = client.get_collection(
         name=COLLECTION_NAME,
         embedding_function=embedding_function
     )
+
+    # 데이터가 있는지 확인
+    if collection.count() == 0:
+        raise ValueError(
+            "ChromaDB 컬렉션에 데이터가 없습니다. "
+            "chromaDB_build.py를 실행해주세요."
+        )
 
     return collection
 
@@ -48,16 +63,25 @@ def connect_chromadb():
 
 def search_documents(collection, question):
 
-    # 질문을 이용해 관련 문서 검색
+    # 저장된 문서 개수 확인
+    document_count = collection.count()
+
+    if document_count == 0:
+        return {
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]]
+        }
+
+    # 질문과 관련된 문서 검색
     results = collection.query(
 
         query_texts=[question],
 
         n_results=min(
             TOP_K,
-            collection.count()
+            document_count
         )
-
     )
 
     return results
@@ -70,19 +94,20 @@ def search_documents(collection, question):
 def print_search_results(results):
 
     documents = results["documents"][0]
-
     metadatas = results["metadatas"][0]
-
     distances = results["distances"][0]
 
     print("\n=============================")
     print("검색 결과")
     print("=============================")
 
+    if not documents:
+        print("관련 문서를 찾을 수 없습니다.")
+        return
+
     for index, document in enumerate(documents):
 
         metadata = metadatas[index]
-
         distance = distances[index]
 
         print(f"\n[검색 결과 {index + 1}]")

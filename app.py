@@ -1,11 +1,15 @@
 
+import os
 import streamlit as st
 import uuid
 import json
+import chromadb
+
 from pathlib import Path
 
 from rag_answer import connect_openai, ask_question
-from search import connect_chromadb
+from search import connect_chromadb, CHROMA_DIR, COLLECTION_NAME
+from chromaDB_build import build_database
 
 
 # ==========================================
@@ -18,11 +22,28 @@ st.set_page_config(
     layout="centered"
 )
 
-HISTORY_FILE = Path(__file__).parent / "chat_history.json"
+BASE_DIR = Path(__file__).parent
+
+HISTORY_FILE = BASE_DIR / "chat_history.json"
 
 
 # ==========================================
-# 2. 대화 기록 저장 및 불러오기
+# 2. OpenAI API 키 설정
+# ==========================================
+
+# Streamlit Cloud에서는 Secrets에 등록한 API 키 사용
+# 로컬에서는 기존 .env 파일 사용
+
+try:
+    if "OPENAI_API_KEY" in st.secrets:
+        os.environ["OPENAI_API_KEY"] = st.secrets["OPENAI_API_KEY"]
+
+except Exception:
+    pass
+
+
+# ==========================================
+# 3. 대화 기록 저장 및 불러오기
 # ==========================================
 
 def load_chat_history():
@@ -57,28 +78,76 @@ def save_chat_history():
 
 
 # ==========================================
-# 3. RAG 시스템 연결
+# 4. ChromaDB 자동 확인 및 구축
+# ==========================================
+
+def check_chromadb():
+
+    # 프로젝트 폴더의 ChromaDB 연결
+    db_client = chromadb.PersistentClient(
+        path=CHROMA_DIR
+    )
+
+    # 현재 생성된 컬렉션 목록 확인
+    collections = db_client.list_collections()
+
+    # ChromaDB 버전에 따른 반환 형식 대응
+    collection_names = [
+        item if isinstance(item, str) else item.name
+        for item in collections
+    ]
+
+    # 컬렉션이 없으면 데이터베이스 구축
+    if COLLECTION_NAME not in collection_names:
+
+        st.info("ChromaDB가 없습니다. 데이터베이스를 구축합니다.")
+
+        build_database()
+
+        st.success("ChromaDB 데이터베이스 구축 완료!")
+
+    else:
+
+        st.success("기존 ChromaDB를 확인했습니다.")
+
+
+# ==========================================
+# 5. RAG 시스템 연결
 # ==========================================
 
 @st.cache_resource
 def initialize_system():
 
+    # 1. ChromaDB 컬렉션 확인
+    check_chromadb()
+
+    # 2. ChromaDB 연결
     collection = connect_chromadb()
+
+    # 3. OpenAI 연결
     client = connect_openai()
 
     return collection, client
 
 
 try:
+
     collection, client = initialize_system()
 
 except Exception as e:
+
     st.error(f"시스템 연결 오류: {e}")
+
+    st.info(
+        "information 폴더의 JSONL 파일, "
+        "chromaDB_build.py, API 키 설정을 확인해주세요."
+    )
+
     st.stop()
 
 
 # ==========================================
-# 4. 세션 상태 초기화
+# 6. 세션 상태 초기화
 # ==========================================
 
 if "chat_history" not in st.session_state:
@@ -91,7 +160,7 @@ if "current_chat_id" not in st.session_state:
 
 
 # ==========================================
-# 5. 새 대화 시작
+# 7. 새 대화 시작
 # ==========================================
 
 def create_new_chat():
@@ -101,7 +170,7 @@ def create_new_chat():
 
 
 # ==========================================
-# 6. 대화 삭제
+# 8. 대화 삭제
 # ==========================================
 
 def delete_chat(chat_id):
@@ -118,7 +187,7 @@ def delete_chat(chat_id):
 
 
 # ==========================================
-# 7. 왼쪽 사이드바
+# 9. 왼쪽 사이드바
 # ==========================================
 
 with st.sidebar:
@@ -205,7 +274,7 @@ with st.sidebar:
 
 
 # ==========================================
-# 8. 현재 대화 불러오기
+# 10. 현재 대화 불러오기
 # ==========================================
 
 current_chat_id = st.session_state.current_chat_id
@@ -221,7 +290,7 @@ if (
 
 
 # ==========================================
-# 9. 메인 화면
+# 11. 메인 화면
 # ==========================================
 
 st.title("Personal RAG Chatbot")
@@ -232,7 +301,7 @@ st.divider()
 
 
 # ==========================================
-# 10. 이전 대화 출력
+# 12. 이전 대화 출력
 # ==========================================
 
 if current_chat is not None:
@@ -250,7 +319,7 @@ else:
 
 
 # ==========================================
-# 11. 질문 입력
+# 13. 질문 입력
 # ==========================================
 
 question = st.chat_input("무엇이든 질문해 보세요.")
@@ -303,7 +372,7 @@ if question:
         st.markdown(question)
 
     # ======================================
-    # 12. RAG 답변 생성
+    # 14. RAG 답변 생성
     # ======================================
 
     with st.chat_message("assistant"):
@@ -326,7 +395,6 @@ if question:
 
                 st.error(answer)
 
-    
     # AI 답변 저장
     current_chat["messages"].append({
         "role": "assistant",
@@ -336,5 +404,5 @@ if question:
     # 최종 대화 기록 저장
     save_chat_history()
 
-    # 사이드바를 즉시 갱신
+    # 사이드바 즉시 갱신
     st.rerun()
